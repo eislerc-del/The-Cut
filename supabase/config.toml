@@ -1,0 +1,5 @@
+# CLI config for deploying this project's Edge Functions.
+# The whoop function handles auth per-route: WHOOP's OAuth redirect hits
+# /whoop/callback from the browser with no Supabase JWT attached.
+[functions.whoop]
+verify_jwt = false

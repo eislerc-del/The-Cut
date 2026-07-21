@@ -1,0 +1,52 @@
+@import "tailwindcss";
+
+/* Focus/placeholder colors mirror GOLD and the input palette in src/theme.ts */
+body {
+  margin: 0;
+  background: #1e3328;
+}
+
+/* dvh keeps full-height layouts correct under mobile browser chrome; vh is the fallback */
+.screen {
+  min-height: 100vh;
+  min-height: 100dvh;
+}
+
+input::placeholder {
+  color: #55705f;
+}
+
+input:focus {
+  outline: none;
+  border-color: #e8c15a !important;
+}
+
+input:focus-visible,
+button:focus-visible {
+  outline: 2px solid #e8c15a;
+  outline-offset: 2px;
+}
+
+button {
+  cursor: pointer;
+  touch-action: manipulation;
+  transition:
+    background-color 150ms ease-out,
+    border-color 150ms ease-out,
+    color 150ms ease-out,
+    opacity 150ms ease-out,
+    transform 150ms ease-out;
+}
+
+button:active {
+  transform: scale(0.98);
+}
+
+@media (prefers-reduced-motion: reduce) {
+  button {
+    transition: none;
+  }
+  button:active {
+    transform: none;
+  }
+}

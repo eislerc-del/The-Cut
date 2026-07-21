@@ -1,0 +1,531 @@
+import { useState, useEffect, useMemo } from "react";
+import {
+  ComposedChart, Line, XAxis, YAxis, Tooltip,
+  ResponsiveContainer, ReferenceLine, CartesianGrid,
+} from "recharts";
+
+// ---- Look: locker-room chalkboard / coach's weigh-in card ----
+const BOARD = "#1E3328";
+const CARD = "#263C30";
+const BORDER = "#3A5445";
+const INPUT_BG = "#182B20";
+const CHALK = "#F2EFE6";
+const MUTED = "#9DB3A4";
+const FAINT = "#6E8577";
+const GOLD = "#E8C15A";
+const RED = "#E4574D";
+const DISPLAY = "'Oswald', 'Arial Narrow', sans-serif";
+const BODY = "'Space Grotesk', system-ui, sans-serif";
+
+const PHASES = {
+  1: { name: "AGGRESSIVE START", cals: "1,500–1,600", weeks: "Weeks 1–4", note: "Hard cap 4 weeks. Never below 1,500." },
+  2: { name: "THE ENGINE", cals: "1,900–2,100", weeks: "Weeks 5–12", note: "Raising calories here IS the plan, not a failure." },
+  3: { name: "GLIDE", cals: "2,300–2,500", weeks: "Weeks 13+", note: "Taper toward maintenance (~2,800). No yo-yo." },
+};
+
+const BAIL = [
+  { k: "strength", label: "Strength dropping" },
+  { k: "dizzy", label: "Dizziness" },
+  { k: "sleep", label: "Broken sleep" },
+  { k: "food", label: "Food obsession" },
+];
+
+const KEY = "cut-tracker-v1";
+
+const todayStr = () => {
+  const d = new Date();
+  return new Date(d.getTime() - d.getTimezoneOffset() * 60000).toISOString().slice(0, 10);
+};
+const toDate = (s) => new Date(s + "T00:00:00");
+const shortDate = (s) => toDate(s).toLocaleDateString("en-US", { month: "numeric", day: "numeric" });
+const dayName = (s) => toDate(s).toLocaleDateString("en-US", { weekday: "short" });
+const num = (v) => {
+  const n = parseFloat(String(v).replace(/,/g, ""));
+  return isFinite(n) && n > 0 ? n : null;
+};
+
+function ChartTip({ active, payload }) {
+  if (!active || !payload || !payload.length) return null;
+  const p = payload[0].payload;
+  return (
+    <div style={{ background: "#132419", border: `1px solid ${BORDER}`, padding: "6px 10px", borderRadius: 8, fontSize: 12, fontFamily: BODY }}>
+      <div style={{ color: FAINT }}>{p.label}</div>
+      <div style={{ color: CHALK, fontWeight: 700 }}>{p.weight} lbs</div>
+      <div style={{ color: GOLD }}>7-day avg {p.avg}</div>
+    </div>
+  );
+}
+
+function Field({ label, value, set, ph, mode }) {
+  return (
+    <div>
+      <div style={{ fontSize: 9, letterSpacing: 1.4, color: MUTED, fontWeight: 600, marginBottom: 4, fontFamily: BODY }}>{label}</div>
+      <input
+        value={value}
+        onChange={(e) => set(e.target.value)}
+        placeholder={ph}
+        inputMode={mode}
+        className="w-full rounded-xl px-3 py-2.5"
+        style={{ background: INPUT_BG, border: `1px solid ${BORDER}`, color: CHALK, fontSize: 16, fontFamily: BODY }}
+      />
+    </div>
+  );
+}
+
+function Mini({ label, value, ok, target }) {
+  return (
+    <div className="rounded-xl p-3" style={{ background: CARD, border: `1px solid ${BORDER}` }}>
+      <div style={{ fontSize: 9, letterSpacing: 1.2, color: MUTED, fontWeight: 600 }}>{label}</div>
+      <div style={{ fontFamily: DISPLAY, fontWeight: 600, fontSize: 22, color: ok ? GOLD : CHALK }}>{value}</div>
+      <div style={{ fontSize: 9, color: FAINT }}>target {target}</div>
+    </div>
+  );
+}
+
+export default function CutTracker() {
+  const [data, setData] = useState({ entries: {}, settings: {}, bail: {} });
+  const [loading, setLoading] = useState(true);
+  const [storageOk, setStorageOk] = useState(true);
+  const [formDate, setFormDate] = useState(todayStr());
+  const [fw, setFw] = useState("");
+  const [fc, setFc] = useState("");
+  const [fp, setFp] = useState("");
+  const [fs, setFs] = useState("");
+  const [fl, setFl] = useState(false);
+  const [flash, setFlash] = useState(false);
+  const [err, setErr] = useState("");
+  const [goalTxt, setGoalTxt] = useState("178");
+  const [confirmReset, setConfirmReset] = useState(false);
+
+  // Load saved data once
+  useEffect(() => {
+    (async () => {
+      try {
+        if (!window.storage) { setStorageOk(false); setLoading(false); return; }
+        const res = await window.storage.get(KEY);
+        if (res && res.value) {
+          const p = JSON.parse(res.value);
+          setData({ entries: p.entries || {}, settings: p.settings || {}, bail: p.bail || {} });
+          if (p.settings && p.settings.goal) setGoalTxt(String(p.settings.goal));
+        }
+      } catch (e) { /* first run — nothing saved yet */ }
+      setLoading(false);
+    })();
+  }, []);
+
+  // Prefill the form when the selected date changes
+  useEffect(() => {
+    if (loading) return;
+    const e = data.entries[formDate];
+    setFw(e && e.weight != null ? String(e.weight) : "");
+    setFc(e && e.cals != null ? String(e.cals) : "");
+    setFp(e && e.protein != null ? String(e.protein) : "");
+    setFs(e && e.steps != null ? String(e.steps) : "");
+    setFl(e ? !!e.lifted : false);
+    setErr("");
+  }, [formDate, loading]);
+
+  const persist = async (next) => {
+    setData(next);
+    if (!window.storage) { setStorageOk(false); return; }
+    try {
+      await window.storage.set(KEY, JSON.stringify(next));
+      setStorageOk(true);
+    } catch (e) { setStorageOk(false); }
+  };
+
+  const sorted = useMemo(
+    () => Object.entries(data.entries).map(([date, e]) => ({ date, ...e })).sort((a, b) => a.date.localeCompare(b.date)),
+    [data.entries]
+  );
+  const weighs = useMemo(() => sorted.filter((e) => e.weight != null), [sorted]);
+
+  const startDate = data.settings.startDate || (sorted[0] && sorted[0].date) || todayStr();
+  const startWeight = data.settings.startWeight || (weighs[0] && weighs[0].weight) || null;
+  const goal = data.settings.goal || 178;
+
+  const week = Math.max(1, Math.floor((toDate(todayStr()) - toDate(startDate)) / 604800000) + 1);
+  const autoPhase = week <= 4 ? 1 : week <= 12 ? 2 : 3;
+  const phase = Math.min(3, Math.max(autoPhase, data.settings.manualPhase || 1));
+
+  const chartData = useMemo(
+    () =>
+      weighs.map((e) => {
+        const t = toDate(e.date).getTime();
+        const win = weighs.filter((x) => {
+          const xt = toDate(x.date).getTime();
+          return xt <= t && xt > t - 7 * 86400000;
+        });
+        const avg = win.reduce((s, x) => s + x.weight, 0) / win.length;
+        return { label: shortDate(e.date), weight: e.weight, avg: +avg.toFixed(1) };
+      }),
+    [weighs]
+  );
+
+  const stats = useMemo(() => {
+    if (!weighs.length) return {};
+    const last = weighs[weighs.length - 1];
+    const t = toDate(last.date).getTime();
+    const inWin = (from, to) =>
+      weighs.filter((x) => { const xt = toDate(x.date).getTime(); return xt > from && xt <= to; });
+    const avg = (a) => (a.length ? a.reduce((s, x) => s + x.weight, 0) / a.length : null);
+    const cur = avg(inWin(t - 7 * 86400000, t));
+    const prev = avg(inWin(t - 14 * 86400000, t - 7 * 86400000));
+    return {
+      cur: cur != null ? +cur.toFixed(1) : null,
+      change: cur != null && prev != null ? +(cur - prev).toFixed(1) : null,
+      total: cur != null && startWeight != null ? +(startWeight - cur).toFixed(1) : null,
+    };
+  }, [weighs, startWeight]);
+
+  const exec = useMemo(() => {
+    const cutoff = toDate(todayStr()).getTime() - 7 * 86400000;
+    const recent = sorted.filter((e) => toDate(e.date).getTime() > cutoff);
+    const avgOf = (k) => {
+      const a = recent.filter((e) => e[k] != null);
+      return a.length ? Math.round(a.reduce((s, e) => s + e[k], 0) / a.length) : null;
+    };
+    return { protein: avgOf("protein"), steps: avgOf("steps"), lifts: recent.filter((e) => e.lifted).length };
+  }, [sorted]);
+
+  const insight = useMemo(() => {
+    if (stats.change == null) return { txt: "Log daily. You need about two weeks of weigh-ins before the rate means anything.", c: MUTED };
+    const ch = stats.change;
+    if (ch <= -3)
+      return week <= 2
+        ? { txt: "Dropping fast — normal in the first two weeks. Most of it is water. Hold steady.", c: GOLD }
+        : { txt: "Faster than 3 lbs/week past the water drop. Eat toward the top of your range.", c: RED };
+    if (ch <= -1.2) return { txt: "Right in the pocket. This is the pace — don't cut deeper.", c: GOLD };
+    if (ch < 0) return { txt: "A bit slow. Tighten tracking accuracy before you touch calories.", c: MUTED };
+    return { txt: "Flat or up. Recheck logging first — hidden calories are the usual culprit.", c: RED };
+  }, [stats.change, week]);
+
+  const wkKey = "w" + week;
+  const bail = data.bail[wkKey] || {};
+  const bailCount = BAIL.filter((b) => bail[b.k]).length;
+  const toggleBail = (k) => persist({ ...data, bail: { ...data.bail, [wkKey]: { ...bail, [k]: !bail[k] } } });
+  const advance = () => persist({ ...data, settings: { ...data.settings, manualPhase: Math.min(3, phase + 1) } });
+
+  const saveEntry = () => {
+    const w = num(fw);
+    if (!w) { setErr("Weight is required — it's the whole tracker."); return; }
+    const entry = { weight: w, cals: num(fc), protein: num(fp), steps: num(fs), lifted: fl };
+    const settings = { ...data.settings };
+    if (!settings.startDate || formDate < settings.startDate) { settings.startDate = formDate; settings.startWeight = w; }
+    if (!settings.startWeight) settings.startWeight = w;
+    persist({ ...data, settings, entries: { ...data.entries, [formDate]: entry } });
+    setErr("");
+    setFlash(true);
+    setTimeout(() => setFlash(false), 1400);
+  };
+
+  const del = (d) => {
+    const e = { ...data.entries };
+    delete e[d];
+    persist({ ...data, entries: e });
+  };
+
+  const commitGoal = () => {
+    const g = num(goalTxt);
+    if (g) persist({ ...data, settings: { ...data.settings, goal: g } });
+    else setGoalTxt(String(goal));
+  };
+
+  const reset = async () => {
+    if (!confirmReset) { setConfirmReset(true); setTimeout(() => setConfirmReset(false), 3000); return; }
+    try { if (window.storage) await window.storage.delete(KEY); } catch (e) {}
+    setData({ entries: {}, settings: {}, bail: {} });
+    setGoalTxt("178");
+    setConfirmReset(false);
+  };
+
+  if (loading) {
+    return (
+      <div style={{ background: BOARD, minHeight: "100vh", display: "flex", alignItems: "center", justifyContent: "center", color: MUTED, fontFamily: BODY, fontSize: 13 }}>
+        Loading your board…
+      </div>
+    );
+  }
+
+  const cells = Array.from({ length: 16 }, (_, i) => i + 1);
+
+  return (
+    <div
+      style={{
+        background: `radial-gradient(900px 480px at 50% -10%, rgba(242,239,230,0.06), transparent 60%), ${BOARD}`,
+        minHeight: "100vh",
+        fontFamily: BODY,
+        color: CHALK,
+      }}
+    >
+      <style>{`
+        @import url('https://fonts.googleapis.com/css2?family=Oswald:wght@500;600;700&family=Space+Grotesk:wght@400;500;700&display=swap');
+        input::placeholder { color: #55705F; }
+        input:focus { outline: none; border-color: ${GOLD} !important; }
+        button:focus-visible { outline: 2px solid ${GOLD}; outline-offset: 2px; }
+        button { cursor: pointer; }
+      `}</style>
+
+      <div className="max-w-md mx-auto px-4 pb-16 pt-6">
+        {/* Header */}
+        <div className="flex items-start justify-between mb-5">
+          <div>
+            <div style={{ fontFamily: DISPLAY, fontWeight: 700, fontSize: 38, lineHeight: 1, letterSpacing: 2 }}>THE CUT</div>
+            <div style={{ color: MUTED, fontSize: 12, marginTop: 5 }}>
+              {startWeight ? `${startWeight} → ${goal} lbs` : "Scale every morning. Bathroom first, before food."}
+            </div>
+          </div>
+          <div
+            style={{
+              background: GOLD, color: BOARD, fontFamily: DISPLAY, fontWeight: 700, fontSize: 13,
+              letterSpacing: 1.5, padding: "5px 10px", borderRadius: 4, transform: "rotate(-3deg)", marginTop: 4,
+            }}
+          >
+            WEEK {week} · P{phase}
+          </div>
+        </div>
+
+        {!storageOk && (
+          <div className="rounded-xl px-3 py-2 mb-3" style={{ border: `1px solid ${RED}`, color: RED, fontSize: 12 }}>
+            Storage unavailable — entries won't survive a refresh.
+          </div>
+        )}
+
+        {/* Phase card */}
+        <div className="rounded-2xl p-4 mb-3" style={{ background: CARD, border: `1px solid ${BORDER}` }}>
+          <div className="flex items-center justify-between">
+            <div style={{ fontFamily: DISPLAY, fontWeight: 600, fontSize: 18, letterSpacing: 1.5 }}>
+              PHASE {phase} — <span style={{ color: GOLD }}>{PHASES[phase].name}</span>
+            </div>
+            {(data.settings.manualPhase || 1) > autoPhase && (
+              <span style={{ fontSize: 10, color: MUTED }}>advanced early ✓</span>
+            )}
+          </div>
+          <div className="flex items-baseline gap-2 mt-1">
+            <div style={{ fontFamily: DISPLAY, fontWeight: 700, fontSize: 34, color: GOLD }}>{PHASES[phase].cals}</div>
+            <div style={{ color: MUTED, fontSize: 12 }}>cal/day</div>
+          </div>
+          <div style={{ color: MUTED, fontSize: 12, marginTop: 2 }}>{PHASES[phase].note}</div>
+          <div style={{ color: FAINT, fontSize: 12, marginTop: 2 }}>
+            Protein 160–180g · 10k+ steps · 1 maintenance day/wk (~2,800)
+          </div>
+          <div className="flex mt-3" style={{ gap: 3 }}>
+            {cells.map((c) => (
+              <div
+                key={c}
+                className="flex-1 rounded-full"
+                style={{
+                  height: 5,
+                  background: c < week ? "#B5964A" : c === week ? GOLD : "#31493B",
+                  marginRight: c === 4 || c === 12 ? 7 : 0,
+                }}
+              />
+            ))}
+          </div>
+          <div className="flex justify-between mt-1" style={{ color: FAINT, fontSize: 10 }}>
+            <span>wk 1–4</span>
+            <span>5–12</span>
+            <span>13+</span>
+          </div>
+        </div>
+
+        {/* Weigh-in board */}
+        <div className="rounded-2xl p-4 mb-3" style={{ background: CARD, border: `1px solid ${BORDER}` }}>
+          <div className="flex items-end justify-between">
+            <div>
+              <div style={{ fontSize: 10, letterSpacing: 1.4, color: MUTED, fontWeight: 600 }}>7-DAY AVG — THE TRUTH</div>
+              <div className="flex items-baseline gap-2">
+                <span style={{ fontFamily: DISPLAY, fontWeight: 700, fontSize: 58, lineHeight: 1.05, color: CHALK }}>
+                  {stats.cur != null ? stats.cur : "—"}
+                </span>
+                <span style={{ color: FAINT, fontSize: 12 }}>lbs</span>
+              </div>
+            </div>
+            <div className="text-right" style={{ fontSize: 12 }}>
+              <div style={{ color: MUTED }}>this week</div>
+              <div style={{ fontFamily: DISPLAY, fontWeight: 700, fontSize: 22, color: stats.change == null ? FAINT : stats.change < 0 ? GOLD : RED }}>
+                {stats.change != null ? (stats.change > 0 ? "+" : "") + stats.change : "—"}
+              </div>
+              <div style={{ color: MUTED, marginTop: 4 }}>total lost</div>
+              <div style={{ fontFamily: DISPLAY, fontWeight: 700, fontSize: 22, color: stats.total > 0 ? GOLD : FAINT }}>
+                {stats.total != null ? stats.total : "—"}
+              </div>
+            </div>
+          </div>
+          <div style={{ fontSize: 12, color: insight.c, marginTop: 10, borderTop: `1px solid ${BORDER}`, paddingTop: 10 }}>
+            {insight.txt}
+          </div>
+        </div>
+
+        {/* Trend chart */}
+        <div className="rounded-2xl p-4 mb-3" style={{ background: CARD, border: `1px solid ${BORDER}` }}>
+          <div className="flex justify-between items-center mb-2">
+            <div style={{ fontFamily: DISPLAY, fontWeight: 600, fontSize: 15, letterSpacing: 2 }}>TREND</div>
+            <div className="flex items-center gap-1" style={{ fontSize: 11, color: MUTED }}>
+              goal
+              <input
+                value={goalTxt}
+                onChange={(e) => setGoalTxt(e.target.value)}
+                onBlur={commitGoal}
+                inputMode="decimal"
+                className="rounded-md text-right"
+                style={{ width: 46, background: INPUT_BG, border: `1px solid ${BORDER}`, color: CHALK, fontSize: 11, padding: "2px 5px" }}
+              />
+            </div>
+          </div>
+          {chartData.length >= 2 ? (
+            <>
+              <ResponsiveContainer width="100%" height={210}>
+                <ComposedChart data={chartData} margin={{ top: 5, right: 5, bottom: 0, left: -16 }}>
+                  <CartesianGrid stroke="#2C4536" vertical={false} />
+                  <XAxis dataKey="label" tick={{ fontSize: 10, fill: FAINT }} tickLine={false} axisLine={{ stroke: BORDER }} interval="preserveStartEnd" />
+                  <YAxis
+                    domain={[(dMin) => Math.floor(dMin - 1.5), (dMax) => Math.ceil(dMax + 1.5)]}
+                    tick={{ fontSize: 10, fill: FAINT }}
+                    tickLine={false}
+                    axisLine={false}
+                  />
+                  <Tooltip content={<ChartTip />} />
+                  <ReferenceLine
+                    y={goal}
+                    stroke="#8FA697"
+                    strokeDasharray="4 4"
+                    ifOverflow="hidden"
+                    label={{ value: "goal", fontSize: 9, fill: "#8FA697", position: "insideBottomRight" }}
+                  />
+                  <Line type="monotone" dataKey="weight" stroke="#7E9587" strokeWidth={1.5} dot={{ r: 2, fill: "#7E9587", strokeWidth: 0 }} isAnimationActive={false} />
+                  <Line type="monotone" dataKey="avg" stroke={GOLD} strokeWidth={2.5} dot={false} isAnimationActive={false} />
+                </ComposedChart>
+              </ResponsiveContainer>
+              <div className="flex gap-4 mt-1" style={{ fontSize: 10, color: MUTED }}>
+                <span><span style={{ color: GOLD }}>—</span> 7-day avg (trust this)</span>
+                <span><span style={{ color: "#7E9587" }}>•</span> daily (noise)</span>
+              </div>
+            </>
+          ) : (
+            <div className="py-10 text-center" style={{ color: MUTED, fontSize: 12 }}>
+              Two or more weigh-ins and your trend shows up here.
+            </div>
+          )}
+        </div>
+
+        {/* Log entry */}
+        <div className="rounded-2xl p-4 mb-3" style={{ background: CARD, border: `1px solid ${BORDER}` }}>
+          <div className="flex justify-between items-center mb-3">
+            <div style={{ fontFamily: DISPLAY, fontWeight: 600, fontSize: 15, letterSpacing: 2 }}>
+              LOG {formDate === todayStr() ? "TODAY" : dayName(formDate).toUpperCase() + " " + shortDate(formDate)}
+            </div>
+            <input
+              type="date"
+              value={formDate}
+              max={todayStr()}
+              onChange={(e) => e.target.value && setFormDate(e.target.value)}
+              style={{ background: INPUT_BG, border: `1px solid ${BORDER}`, color: MUTED, fontSize: 11, borderRadius: 8, padding: "3px 6px", colorScheme: "dark" }}
+            />
+          </div>
+          <div className="grid grid-cols-2 gap-2">
+            <Field label="WEIGHT (LBS)" value={fw} set={setFw} ph="203.0" mode="decimal" />
+            <Field label="CALORIES" value={fc} set={setFc} ph="1550" mode="numeric" />
+            <Field label="PROTEIN (G)" value={fp} set={setFp} ph="170" mode="numeric" />
+            <Field label="STEPS" value={fs} set={setFs} ph="10000" mode="numeric" />
+          </div>
+          <button
+            onClick={() => setFl(!fl)}
+            className="w-full rounded-xl mt-2 py-2.5"
+            style={{
+              background: fl ? "rgba(232,193,90,0.12)" : INPUT_BG,
+              border: `1px solid ${fl ? GOLD : BORDER}`,
+              color: fl ? GOLD : MUTED,
+              fontSize: 13,
+              fontWeight: 600,
+            }}
+          >
+            {fl ? "✓ Lifted today" : "Lifted today?"}
+          </button>
+          {err ? <div style={{ color: RED, fontSize: 12, marginTop: 8 }}>{err}</div> : null}
+          <button
+            onClick={saveEntry}
+            className="w-full rounded-xl mt-2 py-3"
+            style={{ background: flash ? "#CBA847" : GOLD, color: BOARD, fontFamily: DISPLAY, fontWeight: 700, fontSize: 18, letterSpacing: 3 }}
+          >
+            {flash ? "SAVED ✓" : data.entries[formDate] ? "UPDATE ENTRY" : "LOG IT"}
+          </button>
+        </div>
+
+        {/* Execution */}
+        <div className="grid grid-cols-3 gap-2 mb-3">
+          <Mini label="PROTEIN AVG" value={exec.protein != null ? exec.protein + "g" : "—"} ok={exec.protein >= 160} target="160–180g" />
+          <Mini label="STEPS AVG" value={exec.steps != null ? (exec.steps >= 1000 ? (exec.steps / 1000).toFixed(1) + "k" : exec.steps) : "—"} ok={exec.steps >= 10000} target="10k+" />
+          <Mini label="LIFTS (7D)" value={exec.lifts} ok={exec.lifts >= 3} target="3–4" />
+        </div>
+
+        {/* Bail signals */}
+        <div className="rounded-2xl p-4 mb-3" style={{ background: CARD, border: `1px solid ${bailCount >= 2 ? RED : BORDER}` }}>
+          <div style={{ fontFamily: DISPLAY, fontWeight: 600, fontSize: 15, letterSpacing: 2 }}>BAIL SIGNALS — WEEK {week}</div>
+          <div style={{ color: MUTED, fontSize: 11, marginTop: 2 }}>
+            2+ checked = move to the next phase early. That's the plan working, not failing.
+          </div>
+          <div className="grid grid-cols-2 gap-2 mt-3">
+            {BAIL.map((b) => (
+              <button
+                key={b.k}
+                onClick={() => toggleBail(b.k)}
+                className="rounded-xl py-2.5 px-2"
+                style={{
+                  background: bail[b.k] ? "rgba(228,87,77,0.14)" : INPUT_BG,
+                  border: `1px solid ${bail[b.k] ? RED : BORDER}`,
+                  color: bail[b.k] ? RED : MUTED,
+                  fontSize: 12,
+                  fontWeight: 600,
+                }}
+              >
+                {bail[b.k] ? "✕ " : ""}{b.label}
+              </button>
+            ))}
+          </div>
+          {bailCount >= 2 && phase < 3 && (
+            <button
+              onClick={advance}
+              className="w-full rounded-xl mt-3 py-3"
+              style={{ background: RED, color: "#FFF6F0", fontFamily: DISPLAY, fontWeight: 700, fontSize: 16, letterSpacing: 2 }}
+            >
+              EAT MORE — ADVANCE TO PHASE {phase + 1}
+            </button>
+          )}
+          {bailCount >= 2 && phase >= 3 && (
+            <div style={{ color: RED, fontSize: 12, marginTop: 10 }}>
+              Phase 3 with 2+ signals: take a full week at maintenance (~2,800) and reassess.
+            </div>
+          )}
+        </div>
+
+        {/* History */}
+        {sorted.length > 0 && (
+          <div className="rounded-2xl p-4 mb-3" style={{ background: CARD, border: `1px solid ${BORDER}` }}>
+            <div style={{ fontFamily: DISPLAY, fontWeight: 600, fontSize: 15, letterSpacing: 2, marginBottom: 8 }}>HISTORY</div>
+            {[...sorted].reverse().slice(0, 14).map((e) => (
+              <div key={e.date} className="flex items-center justify-between py-1.5" style={{ borderBottom: `1px solid #223629`, fontSize: 12 }}>
+                <div style={{ color: MUTED, width: 76 }}>{dayName(e.date)} {shortDate(e.date)}</div>
+                <div style={{ fontWeight: 700, width: 58 }}>{e.weight != null ? e.weight : "—"}</div>
+                <div style={{ color: MUTED, width: 64 }}>{e.cals != null ? e.cals + " cal" : "—"}</div>
+                <div style={{ color: MUTED, width: 44 }}>{e.protein != null ? e.protein + "g" : "—"}</div>
+                <div style={{ width: 14, color: e.lifted ? GOLD : "#3A5445", textAlign: "center" }}>{e.lifted ? "●" : "○"}</div>
+                <button onClick={() => del(e.date)} aria-label={"Delete " + e.date} style={{ color: FAINT, fontSize: 15, padding: "0 3px", background: "none", border: "none" }}>
+                  ×
+                </button>
+              </div>
+            ))}
+          </div>
+        )}
+
+        {/* Footer */}
+        <div className="flex items-center justify-between px-1" style={{ fontSize: 11, color: FAINT }}>
+          <span>{storageOk ? "Saves automatically between sessions" : "Not saving — storage unavailable"}</span>
+          <button onClick={reset} style={{ color: confirmReset ? RED : FAINT, fontWeight: confirmReset ? 700 : 400, background: "none", border: "none" }}>
+            {confirmReset ? "Tap again to wipe everything" : "Reset all"}
+          </button>
+        </div>
+      </div>
+    </div>
+  );
+}
