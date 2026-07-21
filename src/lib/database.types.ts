@@ -70,6 +70,36 @@ export interface Database {
         }
         Relationships: []
       }
+      lifts: {
+        Row: {
+          user_id: string
+          lift_date: string
+          exercise: string
+          weight: number
+          reps: number | null
+          created_at: string
+          updated_at: string
+        }
+        Insert: {
+          user_id?: string
+          lift_date: string
+          exercise: string
+          weight: number
+          reps?: number | null
+          created_at?: string
+          updated_at?: string
+        }
+        Update: {
+          user_id?: string
+          lift_date?: string
+          exercise?: string
+          weight?: number
+          reps?: number | null
+          created_at?: string
+          updated_at?: string
+        }
+        Relationships: []
+      }
       whoop_daily: {
         Row: {
           user_id: string

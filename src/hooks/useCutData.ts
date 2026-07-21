@@ -5,7 +5,7 @@ import type { RemoteStore } from '../lib/remote'
 import { clearData, loadData, saveData } from '../lib/storage'
 import { supabase } from '../lib/supabase'
 import { EMPTY_DATA, isEmptyData } from '../types'
-import type { BailChecks, Data, Entry, Settings } from '../types'
+import type { BailChecks, Data, Entry, Lift, Settings } from '../types'
 
 export interface CutStore {
   data: Data
@@ -18,6 +18,8 @@ export interface CutStore {
   deleteEntry: (date: string) => void
   saveSettings: (settings: Settings) => void
   saveBailWeek: (week: number, checks: BailChecks) => void
+  saveLift: (date: string, exercise: string, lift: Lift) => void
+  deleteLift: (date: string, exercise: string) => void
   resetAll: () => void
 }
 
@@ -101,6 +103,37 @@ export const useCutData = (session: Session | null): CutStore => {
       apply({ ...data, bail: { ...data.bail, ['w' + week]: checks } }, (r) =>
         r.saveBailWeek(week, checks),
       ),
+    saveLift: (date, exercise, lift) => {
+      const lifts = {
+        ...data.lifts,
+        [date]: { ...(data.lifts[date] ?? {}), [exercise]: lift },
+      }
+      // Logging a lift also marks the day as lifted (creating a bare entry if needed)
+      const existing = data.entries[date]
+      const flagged: Entry | null = existing?.lifted
+        ? null
+        : {
+            weight: existing?.weight ?? null,
+            cals: existing?.cals ?? null,
+            protein: existing?.protein ?? null,
+            steps: existing?.steps ?? null,
+            lifted: true,
+          }
+      const entries = flagged ? { ...data.entries, [date]: flagged } : data.entries
+      apply({ ...data, entries, lifts }, (r) =>
+        r.saveLift(date, exercise, lift, flagged ?? undefined),
+      )
+    },
+    deleteLift: (date, exercise) => {
+      const day = Object.fromEntries(
+        Object.entries(data.lifts[date] ?? {}).filter(([name]) => name !== exercise),
+      )
+      const lifts =
+        Object.keys(day).length > 0
+          ? { ...data.lifts, [date]: day }
+          : Object.fromEntries(Object.entries(data.lifts).filter(([d]) => d !== date))
+      apply({ ...data, lifts }, (r) => r.deleteLift(date, exercise))
+    },
     resetAll: () => {
       setData(EMPTY_DATA)
       const localOk = clearData()

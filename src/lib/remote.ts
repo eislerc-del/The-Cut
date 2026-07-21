@@ -1,6 +1,6 @@
 import type { SupabaseClient } from '@supabase/supabase-js'
 import { BAIL_SIGNALS } from '../plan'
-import type { BailChecks, Data, Entry, Settings } from '../types'
+import type { BailChecks, Data, Entry, Lift, Lifts, Settings } from '../types'
 import type { Database } from './database.types'
 
 type Client = SupabaseClient<Database>
@@ -10,6 +10,8 @@ type SettingsRow = Database['public']['Tables']['settings']['Row']
 type SettingsInsert = Database['public']['Tables']['settings']['Insert']
 type BailRow = Database['public']['Tables']['bail_signals']['Row']
 type BailInsert = Database['public']['Tables']['bail_signals']['Insert']
+type LiftRow = Database['public']['Tables']['lifts']['Row']
+type LiftInsert = Database['public']['Tables']['lifts']['Insert']
 
 // ---- row ↔ app-model mapping (pure, unit-tested) --------------------------
 
@@ -74,6 +76,29 @@ export const bailToRow = (userId: string, week: number, c: BailChecks): BailInse
   food: c.food === true,
 })
 
+export const liftsFromRows = (rows: readonly LiftRow[]): Lifts => {
+  const lifts: Record<string, Record<string, Lift>> = {}
+  for (const r of rows) {
+    const day = lifts[r.lift_date] ?? {}
+    day[r.exercise] = { weight: r.weight, reps: r.reps }
+    lifts[r.lift_date] = day
+  }
+  return lifts
+}
+
+export const liftToRow = (
+  userId: string,
+  date: string,
+  exercise: string,
+  lift: Lift,
+): LiftInsert => ({
+  user_id: userId,
+  lift_date: date,
+  exercise,
+  weight: lift.weight,
+  reps: lift.reps,
+})
+
 /** Parse the app's "w3"-style week keys; returns null for anything malformed. */
 export const weekFromKey = (key: string): number | null => {
   if (!/^w\d+$/.test(key)) return null
@@ -94,6 +119,9 @@ export interface RemoteStore {
   deleteEntry: (date: string) => Promise<void>
   saveSettings: (settings: Settings) => Promise<void>
   saveBailWeek: (week: number, checks: BailChecks) => Promise<void>
+  /** Upsert one lift; entry rides along when logging it also flipped the day's lifted flag. */
+  saveLift: (date: string, exercise: string, lift: Lift, entry?: Entry) => Promise<void>
+  deleteLift: (date: string, exercise: string) => Promise<void>
   clearAll: () => Promise<void>
 }
 
@@ -103,18 +131,21 @@ const throwIfError = (error: { message: string } | null): void => {
 
 export const makeRemoteStore = (client: Client, userId: string): RemoteStore => ({
   async load() {
-    const [entriesRes, settingsRes, bailRes] = await Promise.all([
+    const [entriesRes, settingsRes, bailRes, liftsRes] = await Promise.all([
       client.from('entries').select('*').eq('user_id', userId),
       client.from('settings').select('*').eq('user_id', userId).maybeSingle(),
       client.from('bail_signals').select('*').eq('user_id', userId),
+      client.from('lifts').select('*').eq('user_id', userId),
     ])
     throwIfError(entriesRes.error)
     throwIfError(settingsRes.error)
     throwIfError(bailRes.error)
+    throwIfError(liftsRes.error)
     return {
       entries: entriesFromRows(entriesRes.data ?? []),
       settings: settingsFromRow(settingsRes.data),
       bail: bailFromRows(bailRes.data ?? []),
+      lifts: liftsFromRows(liftsRes.data ?? []),
     }
   },
 
@@ -124,6 +155,9 @@ export const makeRemoteStore = (client: Client, userId: string): RemoteStore => 
       const week = weekFromKey(key)
       return week != null ? [bailToRow(userId, week, checks)] : []
     })
+    const liftRows = Object.entries(data.lifts).flatMap(([date, day]) =>
+      Object.entries(day).map(([exercise, lift]) => liftToRow(userId, date, exercise, lift)),
+    )
     const ops: Array<PromiseLike<void>> = []
     if (entryRows.length > 0)
       ops.push(
@@ -144,6 +178,13 @@ export const makeRemoteStore = (client: Client, userId: string): RemoteStore => 
         client
           .from('bail_signals')
           .upsert(bailRows, { onConflict: 'user_id,week' })
+          .then((r) => throwIfError(r.error)),
+      )
+    if (liftRows.length > 0)
+      ops.push(
+        client
+          .from('lifts')
+          .upsert(liftRows, { onConflict: 'user_id,lift_date,exercise' })
           .then((r) => throwIfError(r.error)),
       )
     await Promise.all(ops)
@@ -181,14 +222,45 @@ export const makeRemoteStore = (client: Client, userId: string): RemoteStore => 
     throwIfError(error)
   },
 
+  async saveLift(date, exercise, lift, entry) {
+    const ops = [
+      client
+        .from('lifts')
+        .upsert(liftToRow(userId, date, exercise, lift), {
+          onConflict: 'user_id,lift_date,exercise',
+        })
+        .then((r) => throwIfError(r.error)),
+    ]
+    if (entry)
+      ops.push(
+        client
+          .from('entries')
+          .upsert(entryToRow(userId, date, entry), { onConflict: 'user_id,entry_date' })
+          .then((r) => throwIfError(r.error)),
+      )
+    await Promise.all(ops)
+  },
+
+  async deleteLift(date, exercise) {
+    const { error } = await client
+      .from('lifts')
+      .delete()
+      .eq('user_id', userId)
+      .eq('lift_date', date)
+      .eq('exercise', exercise)
+    throwIfError(error)
+  },
+
   async clearAll() {
-    const [a, b, c] = await Promise.all([
+    const [a, b, c, d] = await Promise.all([
       client.from('entries').delete().eq('user_id', userId),
       client.from('settings').delete().eq('user_id', userId),
       client.from('bail_signals').delete().eq('user_id', userId),
+      client.from('lifts').delete().eq('user_id', userId),
     ])
     throwIfError(a.error)
     throwIfError(b.error)
     throwIfError(c.error)
+    throwIfError(d.error)
   },
 })

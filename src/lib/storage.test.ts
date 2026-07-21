@@ -64,6 +64,7 @@ describe('loadData', () => {
       },
       settings: { startDate: '2026-07-20', startWeight: 203, goal: 178, manualPhase: 2 },
       bail: { w1: { strength: true } },
+      lifts: { '2026-07-20': { 'Bench Press': { weight: 185, reps: 5 } } },
     }
     expect(saveData(data)).toBe(true)
     expect(loadData()).toEqual({ data, ok: true })
@@ -116,6 +117,28 @@ describe('normalizeData', () => {
       },
       settings: { startDate: '2026-07-01' },
       bail: { w1: { strength: true } },
+      lifts: {},
+    })
+  })
+
+  it('drops malformed lifts and keeps valid ones', () => {
+    const raw = {
+      lifts: {
+        '2026-07-18': {
+          'Bench Press': { weight: 185, reps: 5 },
+          Squat: { weight: 225, reps: 2.5 },
+          Row: { weight: -10, reps: 5 },
+          '   ': { weight: 100, reps: 1 },
+        },
+        'not-a-date': { Bench: { weight: 185, reps: 5 } },
+        '2026-07-19': { Bench: 'nope' },
+      },
+    }
+    expect(normalizeData(raw).lifts).toEqual({
+      '2026-07-18': {
+        'Bench Press': { weight: 185, reps: 5 },
+        Squat: { weight: 225, reps: null },
+      },
     })
   })
 })

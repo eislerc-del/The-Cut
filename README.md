@@ -1,6 +1,6 @@
 # The Cut
 
-Personal weight-cut tracker: a phased cutting plan with daily weigh-ins, a 7-day trend average ("the truth"), execution stats (protein / steps / lifts), and bail signals that tell you when eating more *is* the plan.
+Personal weight-cut tracker: a phased cutting plan with daily weigh-ins, a 7-day trend average ("the truth"), execution stats (protein / steps / lifts), a lift progression log (top set per exercise, deltas and PRs), and bail signals that tell you when eating more *is* the plan.
 
 Originally a single-file Claude artifact (preserved as `cut-tracker.tsx.orig`), now a proper Vite + React + TypeScript app backed by Supabase.
 
@@ -13,6 +13,10 @@ Data syncs to Supabase (schema in `supabase/schema.sql`, one row per day/setting
 1. Run `supabase/schema.sql` in your Supabase project's SQL editor (already done if the tables exist).
 2. Copy `.env.example` to `.env` and fill in the project URL + publishable key (Project Settings → API Keys).
 3. Email/password auth is used. Create your account from the sign-in screen; if "Confirm email" is enabled in Supabase Auth settings (the default), click the confirmation link before signing in — or disable it for a solo project.
+
+## Lift progression
+
+The LIFTS card (under the daily log) records your top set per exercise per day — name, weight, optional reps. Exercise names match case- and whitespace-insensitively ("bench  press" logs to "Bench Press"). Each exercise shows its latest set, the weight delta vs the previous session, and a ★ when the latest set ties or beats your best. Logging a lift automatically marks that day as lifted. Works in local mode; with Supabase, run the "Exercise lift log" section at the bottom of `supabase/schema.sql` once (SQL Editor) to sync it.
 
 ## WHOOP integration
 
@@ -59,6 +63,7 @@ src/
   hooks/useCutData.ts state + localStorage persistence
   hooks/useWhoop.ts   WHOOP connection state + sync
   lib/format.ts       date + number input helpers
+  lib/lifts.ts        lift progression grouping, deltas, PRs (pure, tested)
   lib/stats.ts        trend, weekly averages, insight copy (pure, tested)
   lib/storage.ts      localStorage load/save + payload validation
   lib/whoop.ts        WHOOP row mapping + Edge Function calls

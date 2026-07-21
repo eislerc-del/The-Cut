@@ -1,6 +1,6 @@
 import { BAIL_SIGNALS } from '../plan'
 import { EMPTY_DATA } from '../types'
-import type { BailChecks, Data, Entry, Settings } from '../types'
+import type { BailChecks, Data, Entry, Lift, Lifts, Settings } from '../types'
 
 export const STORAGE_KEY = 'cut-tracker-v1'
 
@@ -77,6 +77,41 @@ const normalizeBail = (raw: unknown): Record<string, BailChecks> => {
   )
 }
 
+const posInt = (v: unknown): number | null => {
+  const n = posNum(v)
+  return n != null && Number.isInteger(n) ? n : null
+}
+
+const normalizeLift = (raw: unknown): Lift | null => {
+  if (!isRecord(raw)) return null
+  const weight = posNum(raw.weight)
+  if (weight == null) return null
+  return { weight, reps: posInt(raw.reps) }
+}
+
+const normalizeLiftDay = (raw: unknown): Record<string, Lift> => {
+  if (!isRecord(raw)) return {}
+  return Object.fromEntries(
+    Object.entries(raw).flatMap(([exercise, value]): Array<[string, Lift]> => {
+      const name = exercise.trim()
+      if (name.length === 0 || name.length > 80) return []
+      const lift = normalizeLift(value)
+      return lift ? [[name, lift]] : []
+    }),
+  )
+}
+
+const normalizeLifts = (raw: unknown): Lifts => {
+  if (!isRecord(raw)) return {}
+  return Object.fromEntries(
+    Object.entries(raw).flatMap(([date, value]): Array<[string, Record<string, Lift>]> => {
+      if (!DATE_KEY.test(date)) return []
+      const day = normalizeLiftDay(value)
+      return Object.keys(day).length > 0 ? [[date, day]] : []
+    }),
+  )
+}
+
 /** Validate an untrusted payload (localStorage can hold anything) into a safe Data shape. */
 export const normalizeData = (raw: unknown): Data => {
   if (!isRecord(raw)) return EMPTY_DATA
@@ -84,6 +119,7 @@ export const normalizeData = (raw: unknown): Data => {
     entries: normalizeEntries(raw.entries),
     settings: normalizeSettings(raw.settings),
     bail: normalizeBail(raw.bail),
+    lifts: normalizeLifts(raw.lifts),
   }
 }
 

@@ -2,6 +2,7 @@ import { Suspense, lazy, useEffect, useMemo, useRef, useState } from 'react'
 import type { Session } from '@supabase/supabase-js'
 import { BoardScreen } from './components/BoardScreen'
 import { Field } from './components/Field'
+import { LiftLog } from './components/LiftLog'
 import { Mini } from './components/Mini'
 import { WhoopCard } from './components/WhoopCard'
 import { useCutData } from './hooks/useCutData'
@@ -352,7 +353,7 @@ export default function CutTracker({ session, onSignOut }: CutTrackerProps) {
             {/* Execution */}
             <section
               aria-label="Last 7 days execution"
-              className="order-5 grid grid-cols-3 gap-2 lg:gap-3 mb-3 lg:mb-4"
+              className="order-6 grid grid-cols-3 gap-2 lg:gap-3 mb-3 lg:mb-4"
             >
               <Mini
                 label="PROTEIN AVG"
@@ -376,12 +377,12 @@ export default function CutTracker({ session, onSignOut }: CutTrackerProps) {
             </section>
 
             {/* WHOOP (renders nothing in local mode) */}
-            <WhoopCard whoop={whoop} todayCals={data.entries[todayStr()]?.cals ?? null} />
+            <WhoopCard whoop={whoop} calsFor={(d) => data.entries[d]?.cals ?? null} />
 
             {/* History */}
             {history.length > 0 && (
               <section
-                className="order-8 rounded-2xl p-4 lg:p-5 mb-3 lg:mb-4"
+                className="order-9 rounded-2xl p-4 lg:p-5 mb-3 lg:mb-4"
                 style={{ background: CARD, border: `1px solid ${BORDER}` }}
               >
                 <h2 style={{ ...cardTitleStyle, marginBottom: 8 }}>HISTORY</h2>
@@ -634,9 +635,12 @@ export default function CutTracker({ session, onSignOut }: CutTrackerProps) {
               </form>
             </section>
 
+            {/* Lift progression (follows the log card's selected date) */}
+            <LiftLog lifts={data.lifts} date={formDate} onSave={store.saveLift} onDelete={store.deleteLift} />
+
             {/* Bail signals */}
             <section
-              className="order-7 rounded-2xl p-4 lg:p-5 mb-3 lg:mb-4"
+              className="order-8 rounded-2xl p-4 lg:p-5 mb-3 lg:mb-4"
               style={{ background: CARD, border: `1px solid ${bailCount >= 2 ? RED : BORDER}` }}
             >
               <h2 style={cardTitleStyle}>BAIL SIGNALS — WEEK {week}</h2>

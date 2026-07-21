@@ -175,3 +175,38 @@ create policy "whoop_daily_select_own" on public.whoop_daily
 
 -- Owners read their rows; all writes go through the Edge Function's service role
 grant select on table public.whoop_daily to authenticated;
+
+-- ===========================================================================
+-- Exercise lift log (added later — safe to run this section on its own)
+-- Top set per user per day per exercise, mirroring Data.lifts in src/types.ts.
+-- ===========================================================================
+create table public.lifts (
+  user_id    uuid not null default auth.uid() references auth.users (id) on delete cascade,
+  lift_date  date not null,
+  exercise   text not null check (char_length(exercise) between 1 and 80),
+  weight     numeric not null check (weight > 0 and weight < 3000),
+  reps       smallint check (reps between 1 and 100),
+  created_at timestamptz not null default now(),
+  updated_at timestamptz not null default now(),
+  primary key (user_id, lift_date, exercise)
+);
+
+comment on table public.lifts is 'Top set logged per exercise per day; drives the lift progression card.';
+
+create trigger lifts_set_updated_at
+  before update on public.lifts
+  for each row execute function extensions.moddatetime (updated_at);
+
+alter table public.lifts enable row level security;
+
+create policy "lifts_select_own" on public.lifts
+  for select to authenticated using ((select auth.uid()) = user_id);
+create policy "lifts_insert_own" on public.lifts
+  for insert to authenticated with check ((select auth.uid()) = user_id);
+create policy "lifts_update_own" on public.lifts
+  for update to authenticated
+  using ((select auth.uid()) = user_id) with check ((select auth.uid()) = user_id);
+create policy "lifts_delete_own" on public.lifts
+  for delete to authenticated using ((select auth.uid()) = user_id);
+
+grant select, insert, update, delete on table public.lifts to authenticated;

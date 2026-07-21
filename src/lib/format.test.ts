@@ -1,4 +1,13 @@
 import { describe, expect, it } from 'vitest'
+import { addDays } from './format'
+
+describe('addDays', () => {
+  it('shifts forward and backward across month boundaries', () => {
+    expect(addDays('2026-07-21', -1)).toBe('2026-07-20')
+    expect(addDays('2026-08-01', -1)).toBe('2026-07-31')
+    expect(addDays('2026-07-31', 1)).toBe('2026-08-01')
+  })
+})
 import { dayName, num, shortDate, toDate, todayStr } from './format'
 
 describe('num', () => {

@@ -1,5 +1,5 @@
 import type { WhoopState } from '../hooks/useWhoop'
-import { dayName, shortDate, todayStr } from '../lib/format'
+import { addDays, dayName, shortDate, todayStr } from '../lib/format'
 import { dayDeficit } from '../lib/whoop'
 import type { WhoopDay } from '../lib/whoop'
 import { BORDER, CARD, CHALK, DISPLAY, FAINT, GOLD, INPUT_BG, MUTED, RED_TEXT } from '../theme'
@@ -11,7 +11,7 @@ const titleStyle = {
   letterSpacing: 2,
 } as const
 
-const sectionClass = 'order-6 rounded-2xl p-4 lg:p-5 mb-3 lg:mb-4'
+const sectionClass = 'order-7 rounded-2xl p-4 lg:p-5 mb-3 lg:mb-4'
 const sectionStyle = { background: CARD, border: `1px solid ${BORDER}` } as const
 
 const smallButtonStyle = {
@@ -59,11 +59,11 @@ const pickDay = (days: WhoopState['days']): { date: string; day: WhoopDay } | nu
 
 interface WhoopCardProps {
   whoop: WhoopState
-  /** Calories logged for today, for the deficit line. */
-  todayCals: number | null
+  /** Calories logged for a given YYYY-MM-DD date, for the deficit line. */
+  calsFor: (date: string) => number | null
 }
 
-export function WhoopCard({ whoop, todayCals }: WhoopCardProps) {
+export function WhoopCard({ whoop, calsFor }: WhoopCardProps) {
   const { status } = whoop
   if (status === 'unavailable') return null
 
@@ -120,7 +120,20 @@ export function WhoopCard({ whoop, todayCals }: WhoopCardProps) {
 
   const picked = pickDay(whoop.days)
   const today = todayStr()
-  const deficit = picked?.date === today ? dayDeficit(picked.day.caloriesBurned, todayCals) : null
+  // WHOOP only finalizes strain/calories when the physiological day closes, so
+  // the deficit line uses the latest day with a burn number (usually yesterday)
+  const burnDate =
+    Object.keys(whoop.days)
+      .filter((d) => whoop.days[d].caloriesBurned != null)
+      .sort()
+      .pop() ?? null
+  const burned = burnDate != null ? whoop.days[burnDate].caloriesBurned : null
+  const eaten = burnDate != null ? calsFor(burnDate) : null
+  const deficit = dayDeficit(burned, eaten)
+  const deficitInfo =
+    burnDate != null && burned != null && eaten != null && deficit != null
+      ? { date: burnDate, burned, eaten, deficit }
+      : null
 
   return (
     <section className={sectionClass} style={sectionStyle} aria-label="WHOOP">
@@ -172,29 +185,33 @@ export function WhoopCard({ whoop, todayCals }: WhoopCardProps) {
               label="STRAIN"
               value={picked.day.strain != null ? picked.day.strain.toFixed(1) : '—'}
               color={CHALK}
-              sub="day strain (0–21)"
+              sub={picked.day.strain != null ? 'day strain (0–21)' : 'scores when the day closes'}
             />
             <Stat
               label="BURNED"
               value={picked.day.caloriesBurned != null ? fmt(picked.day.caloriesBurned) : '—'}
               color={CHALK}
-              sub="cal so far"
+              sub={picked.day.caloriesBurned != null ? 'cal' : 'scores when the day closes'}
             />
           </div>
-          {deficit != null && picked.day.caloriesBurned != null && todayCals != null && (
+          {deficitInfo && (
             <p
               className="tabular-nums"
               style={{
                 fontSize: 13,
-                color: deficit > 0 ? GOLD : RED_TEXT,
+                color: deficitInfo.deficit > 0 ? GOLD : RED_TEXT,
                 marginTop: 10,
                 borderTop: `1px solid ${BORDER}`,
                 paddingTop: 10,
               }}
             >
-              {deficit > 0
-                ? `≈${fmt(deficit)} cal deficit today (burned ${fmt(picked.day.caloriesBurned)} − ate ${fmt(todayCals)})`
-                : `≈${fmt(-deficit)} cal surplus today (burned ${fmt(picked.day.caloriesBurned)} − ate ${fmt(todayCals)})`}
+              {`≈${fmt(Math.abs(deficitInfo.deficit))} cal ${deficitInfo.deficit > 0 ? 'deficit' : 'surplus'} ${
+                deficitInfo.date === today
+                  ? 'today'
+                  : deficitInfo.date === addDays(today, -1)
+                    ? 'yesterday'
+                    : dayName(deficitInfo.date) + ' ' + shortDate(deficitInfo.date)
+              } (burned ${fmt(deficitInfo.burned)} − ate ${fmt(deficitInfo.eaten)})`}
             </p>
           )}
         </>
